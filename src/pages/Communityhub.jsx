@@ -8,7 +8,7 @@ import Navbar from "../components/layout/Navbar";
 
 
 export default function CommunityHubPage() {
-  const { user, loading } = useAuth();
+  const { user, loading, passwordRecovery } = useAuth();
 
   if (loading) {
     return <p className="p-10 text-center text-white/50">Loading community…</p>;
@@ -19,7 +19,7 @@ export default function CommunityHubPage() {
       <Navbar />
 
       <main className="mx-auto max-w-3xl px-4 py-8 pt-36 sm:pt-40">
-        {!user ? (
+        {!user || passwordRecovery ? (
           <SignInGate />
         ) : (
           <div className="space-y-6">

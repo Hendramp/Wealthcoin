@@ -6,6 +6,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
 
   async function loadProfile(authUser) {
     const { data: profile } = await supabase
@@ -53,12 +54,17 @@ export function AuthProvider({ children }) {
       }
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setPasswordRecovery(true);
+      }
+
       if (session?.user) {
         loadProfile(session.user);
       } else {
         setUser(null);
         setLoading(false);
+        setPasswordRecovery(false);
       }
     });
 
@@ -97,12 +103,38 @@ export function AuthProvider({ children }) {
     if (error) throw new Error("Incorrect password. Try again.");
   }
 
+  async function sendPasswordReset(email) {
+    const trimmedEmail = email.trim().toLowerCase();
+    const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+      redirectTo: `${window.location.origin}/hub`,
+    });
+
+    if (error) throw error;
+  }
+
+  async function updatePassword(password) {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw error;
+    setPasswordRecovery(false);
+  }
+
   function logOut() {
     supabase.auth.signOut();
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, signUp, logIn, logOut }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        loading,
+        passwordRecovery,
+        signUp,
+        logIn,
+        sendPasswordReset,
+        updatePassword,
+        logOut,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );
