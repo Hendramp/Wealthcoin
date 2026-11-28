@@ -44,13 +44,15 @@ function scrollToHash(hash) {
 export default function Navbar() {
   const { open } = useAppKit();
   const { address, isConnected } = useAppKitAccount();
-  const { user, logOut } = useAuth();
+  const { user, logOut, sendPasswordReset } = useAuth();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [signInOpen, setSignInOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
+  const [authSuccess, setAuthSuccess] = useState("");
+  const [forgotPassword, setForgotPassword] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
   useEffect(() => {
@@ -101,6 +103,8 @@ export default function Navbar() {
   function openSignIn() {
     setMobileOpen(false);
     setAuthError("");
+    setAuthSuccess("");
+    setForgotPassword(false);
     setSignInOpen(true);
   }
 
@@ -109,12 +113,27 @@ export default function Navbar() {
     setEmail("");
     setPassword("");
     setAuthError("");
+    setAuthSuccess("");
+    setForgotPassword(false);
   }
 
   async function handleSignIn(event) {
     event.preventDefault();
     setAuthLoading(true);
     setAuthError("");
+    setAuthSuccess("");
+
+    if (forgotPassword) {
+      try {
+        await sendPasswordReset(email);
+        setAuthSuccess("If an account exists for that email, a password reset link is on its way.");
+      } catch (error) {
+        setAuthError(error.message || "Unable to send a password reset email. Please try again.");
+      } finally {
+        setAuthLoading(false);
+      }
+      return;
+    }
 
     const { error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
@@ -325,10 +344,12 @@ export default function Navbar() {
               onClick={(event) => event.stopPropagation()}
             >
               <h2 className="mb-1 font-display text-xl font-bold text-[#D4AF37]">
-                Sign in to WealthCoin
+                {forgotPassword ? "Reset your password" : "Sign in to WealthCoin"}
               </h2>
               <p className="mb-6 text-sm text-white/50">
-                Sign in to list on the Marketplace, post in the Hub, and more.
+                {forgotPassword
+                  ? "Enter the email address linked to your account and we’ll send you a reset link."
+                  : "Sign in to list on the Marketplace, post in the Hub, and more."}
               </p>
 
               <form onSubmit={handleSignIn} className="space-y-4">
@@ -341,24 +362,29 @@ export default function Navbar() {
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     placeholder="you@example.com"
+                    required
                     className="min-h-[48px] w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-base text-white placeholder:text-white/30 transition focus:border-[#D4AF37]/50 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/20"
                   />
                 </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-white/50">
-                    Password
-                  </label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder="••••••••"
-                    className="min-h-[48px] w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-base text-white placeholder:text-white/30 transition focus:border-[#D4AF37]/50 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/20"
-                  />
-                </div>
+                {!forgotPassword && (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-white/50">
+                      Password
+                    </label>
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder="••••••••"
+                      required
+                      className="min-h-[48px] w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-base text-white placeholder:text-white/30 transition focus:border-[#D4AF37]/50 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/20"
+                    />
+                  </div>
+                )}
 
                 {authError && <p className="text-sm text-red-400">{authError}</p>}
+                {authSuccess && <p role="status" className="text-sm text-emerald-400">{authSuccess}</p>}
 
                 <div className="flex gap-3">
                   <button
@@ -366,7 +392,13 @@ export default function Navbar() {
                     disabled={authLoading}
                     className="min-h-[48px] flex-1 rounded-xl bg-gradient-to-br from-[#F0D878] to-[#B8860B] px-5 py-3 font-bold text-black transition hover:brightness-110 disabled:opacity-50"
                   >
-                    {authLoading ? "Signing in…" : "Sign in"}
+                    {authLoading
+                      ? forgotPassword
+                        ? "Sending…"
+                        : "Signing in…"
+                      : forgotPassword
+                        ? "Send reset link"
+                        : "Sign in"}
                   </button>
                   <button
                     type="button"
@@ -379,15 +411,45 @@ export default function Navbar() {
               </form>
 
               <p className="pt-4 text-center text-xs text-white/40">
-                No account yet?{" "}
-                <Link
-                  to="/hub"
-                  onClick={closeSignIn}
-                  className="font-semibold text-[#D4AF37] hover:text-[#e6c55a]"
-                >
-                  Create one on the Hub
-                </Link>
+                {forgotPassword ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotPassword(false);
+                      setAuthError("");
+                      setAuthSuccess("");
+                    }}
+                    className="font-semibold text-[#D4AF37] hover:text-[#e6c55a]"
+                  >
+                    Back to sign in
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotPassword(true);
+                      setAuthError("");
+                      setAuthSuccess("");
+                    }}
+                    className="font-semibold text-[#D4AF37] hover:text-[#e6c55a]"
+                  >
+                    Forgot password?
+                  </button>
+                )}
               </p>
+
+              {!forgotPassword && (
+                <p className="pt-4 text-center text-xs text-white/40">
+                  No account yet?{" "}
+                  <Link
+                    to="/hub"
+                    onClick={closeSignIn}
+                    className="font-semibold text-[#D4AF37] hover:text-[#e6c55a]"
+                  >
+                    Create one on the Hub
+                  </Link>
+                </p>
+              )}
             </div>
           </div>
         ),
