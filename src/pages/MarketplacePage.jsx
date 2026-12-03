@@ -5,7 +5,6 @@ import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
 import Navbar from "../components/layout/Navbar";
 import ListingForm from "./ListingForm";
-import { getFeeBps } from "../services/escrow";
 import BuyModal from "../components/marketplace/BuyModal";
 import { ethers } from "ethers";
 
@@ -30,9 +29,41 @@ const HARD_BAN_TERMS = [
   "fake id","social security",
 ];
 
-const POOL_ADDRESS = "0x9feffb07add2daa2a19a78ea0aa1e5bbdbeaa57753151146a83fe91ccb306c7e";
-// Last-resort display value only; purchase calculations require the live rate.
+const WTC_TOKEN_ADDRESS = "0x394b57F4a40ff31530d66f904e1Db2C6516c018F";
 const FALLBACK_WTC_PRICE_USD = 0.000075;
+const PRICE_CACHE_KEY = "marketplace_wtc_price";
+const PRICE_CACHE_TTL_MS = 10 * 60 * 1000;
+const STANDARD_FEE_BPS = 250;
+
+function readCachedWtcPrice() {
+  try {
+    const stored = localStorage.getItem(PRICE_CACHE_KEY);
+    if (!stored) return null;
+
+    const cached = JSON.parse(stored);
+    if (
+      typeof cached?.tokenAddress !== "string" ||
+      cached.tokenAddress.toLowerCase() !== WTC_TOKEN_ADDRESS.toLowerCase() ||
+      !Number.isFinite(Number(cached.price)) ||
+      Number(cached.price) <= 0 ||
+      !Number.isFinite(Number(cached.fetchedAt)) ||
+      Number(cached.fetchedAt) <= 0
+    ) {
+      localStorage.removeItem(PRICE_CACHE_KEY);
+      return null;
+    }
+
+    return {
+      price: Number(cached.price),
+      fetchedAt: Number(cached.fetchedAt),
+      source: cached.source,
+      tokenAddress: cached.tokenAddress,
+    };
+  } catch (error) {
+    console.warn("Could not read cached WTC price:", error);
+    return null;
+  }
+}
 
 const MARKETPLACE_RULES = [
   "No illegal goods or services — including drugs, weapons, stolen property, or anything prohibited by law.",
@@ -66,13 +97,17 @@ export default function MarketplacePage() {
   const [authLoading, setAuthLoading] = useState(false);
 
   // Price tracker + filters
-  const [wtcPrice, setWtcPrice] = useState(null);
-  const [wtcPriceUnavailable, setWtcPriceUnavailable] = useState(false);
+  const [cachedWtcPrice] = useState(readCachedWtcPrice);
+  const [wtcPrice, setWtcPrice] = useState(
+    cachedWtcPrice?.price ?? FALLBACK_WTC_PRICE_USD
+  );
+  const [wtcPriceStale, setWtcPriceStale] = useState(
+    !cachedWtcPrice ||
+      Date.now() - cachedWtcPrice.fetchedAt > PRICE_CACHE_TTL_MS
+  );
   const [locationFilter, setLocationFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [deliveryFilter, setDeliveryFilter] = useState("");
-  const [feeBps, setFeeBps] = useState(null);
-  const [feeUnavailable, setFeeUnavailable] = useState(false);
   const [buyListing, setBuyListing] = useState(null);
 
   async function fetchListings() {
@@ -109,60 +144,64 @@ export default function MarketplacePage() {
       });
   }, [isConnected, address, user]);
 
+  // CoinMarketCap's DEX price endpoint is the only live price source.
   useEffect(() => {
     let active = true;
-    async function fetchFee() {
-      try {
-        const bps = await getFeeBps();
-        if (active) {
-          setFeeBps(Number(bps));
-          setFeeUnavailable(false);
-        }
-      } catch (err) {
-        console.error("Escrow fee read failed:", err);
-        if (active) {
-          setFeeBps(null);
-          setFeeUnavailable(true);
-        }
-      }
-    }
-    fetchFee();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Live WTC price — same GeckoTerminal pool as PurchaseSection
-  useEffect(() => {
     async function fetchPrice() {
       try {
-        const gt = await fetch(
-          `https://api.geckoterminal.com/api/v2/networks/polygon_pos/pools/${POOL_ADDRESS}`
+        const apiKey = import.meta.env.VITE_CMC_API_KEY?.trim();
+        const baseUrl = apiKey
+          ? "https://pro-api.coinmarketcap.com"
+          : "https://pro-api.coinmarketcap.com/public-api";
+        const params = new URLSearchParams({
+          platform: "polygon",
+          address: WTC_TOKEN_ADDRESS,
+        });
+        const headers = { Accept: "application/json" };
+        if (apiKey) headers["X-CMC_PRO_API_KEY"] = apiKey;
+
+        const response = await fetch(
+          `${baseUrl}/v1/dex/token/price?${params.toString()}`,
+          { headers }
         );
-        if (!gt.ok) throw new Error(`GeckoTerminal request failed (${gt.status})`);
-        const gtData = await gt.json();
-        const gtPrice = gtData?.data?.attributes?.base_token_price_usd;
-        const parsedPrice = Number(gtPrice);
-        if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
-          setWtcPrice(parsedPrice);
-          setWtcPriceUnavailable(false);
-          return;
+        if (!response.ok) {
+          throw new Error(`CoinMarketCap request failed (${response.status})`);
         }
-        throw new Error("no indexed price");
-      } catch (err) {
-        console.error("Price fetch failed:", err);
-        console.warn(
-          "Live WTC price unavailable; fallback is display-only:",
-          FALLBACK_WTC_PRICE_USD
-        );
-        setWtcPrice(null);
-        setWtcPriceUnavailable(true);
+
+        const responseData = await response.json();
+        const price = Number(responseData?.data?.p);
+        if (!Number.isFinite(price) || price <= 0) {
+          throw new Error("CoinMarketCap returned no usable WTC price");
+        }
+
+        if (!active) return;
+        const cacheEntry = {
+          price,
+          fetchedAt: Date.now(),
+          source: "coinmarketcap",
+          tokenAddress: WTC_TOKEN_ADDRESS,
+        };
+        setWtcPrice(price);
+        setWtcPriceStale(false);
+        try {
+          localStorage.setItem(PRICE_CACHE_KEY, JSON.stringify(cacheEntry));
+        } catch (error) {
+          console.warn("Could not cache WTC price:", error);
+        }
+      } catch (error) {
+        if (!active) return;
+        console.warn("CoinMarketCap WTC price unavailable:", error);
+        setWtcPrice(cachedWtcPrice?.price ?? FALLBACK_WTC_PRICE_USD);
+        setWtcPriceStale(true);
       }
     }
     fetchPrice();
     const interval = setInterval(fetchPrice, 30000);
-    return () => clearInterval(interval);
-  }, []);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [cachedWtcPrice]);
 
   function checkHardBans(text) {
     const lower = text.toLowerCase();
@@ -284,40 +323,21 @@ export default function MarketplacePage() {
               <span className="font-display text-sm font-bold text-[#D4AF37]">W</span>
             </div>
             <div>
-              <p className="text-xs uppercase tracking-wider text-white/40">Live price</p>
-              {wtcPrice ? (
-                <p className="font-mono text-lg font-bold text-emerald-400">
-                  1 WTC = ${wtcPrice.toFixed(5)}
-                </p>
-              ) : wtcPriceUnavailable ? (
-                <>
-                  <p className="font-mono text-lg font-bold text-amber-300">
-                    1 WTC ≈ ${FALLBACK_WTC_PRICE_USD.toFixed(5)}
-                  </p>
-                  <p className="mt-0.5 text-xs text-amber-300/70">
-                    Fallback display only; live rate unavailable.
-                  </p>
-                </>
-              ) : (
-                <p className="text-lg text-white/40">Loading…</p>
-              )}
+              <p className="text-xs uppercase tracking-wider text-white/40">
+                {wtcPriceStale ? "Price · stale" : "Live price"}
+              </p>
+              <p className={`font-mono text-lg font-bold ${wtcPriceStale ? "text-amber-300" : "text-emerald-400"}`}>
+                1 WTC = ${wtcPrice.toFixed(6)}
+              </p>
             </div>
           </div>
 
           <div className="sm:border-l sm:border-white/10 sm:pl-6">
             <p className="text-xs uppercase tracking-wider text-white/40">Escrow fee</p>
-            {feeUnavailable ? (
-              <p className="text-lg text-red-400">fee unavailable</p>
-            ) : feeBps !== null ? (
-              <>
-                <p className="font-mono text-lg font-bold text-emerald-400">
-                  {(Number(feeBps) / 100).toFixed(2)}%
-                </p>
-                <p className="mt-0.5 text-xs text-white/40">No minimum fee.</p>
-              </>
-            ) : (
-              <p className="text-lg text-white/40">Loading…</p>
-            )}
+            <p className="font-mono text-lg font-bold text-emerald-400">
+              {(STANDARD_FEE_BPS / 100).toFixed(2)}%
+            </p>
+            <p className="mt-0.5 text-xs text-white/40">Standard fee.</p>
           </div>
 
           <div className="sm:border-l sm:border-white/10 sm:pl-6">
@@ -451,7 +471,11 @@ export default function MarketplacePage() {
 
         {showForm && user && (
           <div className="mb-8">
-            <ListingForm onListed={handleListed} />
+            <ListingForm
+              onListed={handleListed}
+              wtcPrice={wtcPrice}
+              wtcPriceStale={wtcPriceStale}
+            />
           </div>
         )}
 
@@ -510,11 +534,12 @@ export default function MarketplacePage() {
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {listings.map((listing) => {
               const usdValue = listing.price_usd ? Number(listing.price_usd) : null;
-              const wtcValue = wtcPrice && listing.price_usd
+              const wtcValue = wtcPrice && !wtcPriceStale && listing.price_usd
                 ? Number(listing.price_usd) / wtcPrice
                 : null;
               const buyDisabled =
                 !wtcPrice ||
+                wtcPriceStale ||
                 listing.delivery_method === "local_pickup" ||
                 !listing.seller_wallet ||
                 !isConnected ||

@@ -31,14 +31,11 @@ const HARD_BAN_TERMS = [
 ];
 
 const SIGNAGE_FEE_USD = 5.00; // flat advertising fee for local pickup / signpost posts
-// Last-resort display value only; never use this for pricing calculations.
-const FALLBACK_WTC_PRICE_USD = 0.000075;
-const POOL_ADDRESS = "0x9feffb07add2daa2a19a78ea0aa1e5bbdbeaa57753151146a83fe91ccb306c7e";
 const MAX_IMAGES = 4;
 const MAX_IMAGE_MB = 5;
 const MAX_FILE_MB = 25; // digital product file size cap
 
-export default function ListingForm({ onListed }) {
+export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
   const { user } = useAuth();
   const { address } = useAppKitAccount();
   const [title, setTitle] = useState("");
@@ -52,44 +49,11 @@ export default function ListingForm({ onListed }) {
   const [acknowledged, setAcknowledged] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [wtcPrice, setWtcPrice] = useState(null);
-  const [wtcPriceUnavailable, setWtcPriceUnavailable] = useState(false);
   const [feeBps, setFeeBps] = useState(null);
   const [feeUnavailable, setFeeUnavailable] = useState(false);
   const [contractTerms, setContractTerms] = useState(null);
   const [images, setImages] = useState([]); // preview images
   const [productFile, setProductFile] = useState(null); // the actual digital deliverable
-
-  React.useEffect(() => {
-    async function fetchPrice() {
-      try {
-        const gt = await fetch(
-          `https://api.geckoterminal.com/api/v2/networks/polygon_pos/pools/${POOL_ADDRESS}`
-        );
-        if (!gt.ok) throw new Error(`GeckoTerminal request failed (${gt.status})`);
-        const gtData = await gt.json();
-        const gtPrice = gtData?.data?.attributes?.base_token_price_usd;
-        const parsedPrice = Number(gtPrice);
-        if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
-          setWtcPrice(parsedPrice);
-          setWtcPriceUnavailable(false);
-          return;
-        }
-        throw new Error("no indexed price");
-      } catch (err) {
-        console.error("Price fetch failed:", err);
-        console.warn(
-          "Live WTC price unavailable; fallback is display-only:",
-          FALLBACK_WTC_PRICE_USD
-        );
-        setWtcPrice(null);
-        setWtcPriceUnavailable(true);
-      }
-    }
-    fetchPrice();
-    const interval = setInterval(fetchPrice, 30000);
-    return () => clearInterval(interval);
-  }, []);
 
   React.useEffect(() => {
     let active = true;
@@ -148,7 +112,7 @@ export default function ListingForm({ onListed }) {
   const isDigital = deliveryMethod === "digital";
 
   // USD → WTC conversion at the current live price
-  const wtcValue = wtcPrice && !Number.isNaN(priceUsdNum) && priceUsdNum > 0
+  const wtcValue = wtcPrice && !wtcPriceStale && !Number.isNaN(priceUsdNum) && priceUsdNum > 0
     ? priceUsdNum / wtcPrice
     : null;
 
@@ -158,7 +122,9 @@ export default function ListingForm({ onListed }) {
     : !Number.isNaN(priceUsdNum) && priceUsdNum > 0 && feeBps !== null
       ? priceUsdNum * (Number(feeBps) / 10000)
       : null;
-  const feeWtc = wtcPrice ? (feeUsd / wtcPrice).toFixed(4) : null;
+  const feeWtc = wtcPrice && !wtcPriceStale && feeUsd !== null
+    ? (feeUsd / wtcPrice).toFixed(4)
+    : null;
   const feeLabel = isSignage ? "Signage / advertising fee" : "Transaction fee";
 
   async function handleFiles(fileList) {
@@ -483,9 +449,9 @@ export default function ListingForm({ onListed }) {
               <p className="mt-1 text-xs text-white/40">
                 Listed in USD — converts to WTC at the live price when someone buys.
               </p>
-              {wtcPriceUnavailable && (
+              {wtcPriceStale && (
                 <p className="mt-1 text-xs text-amber-300">
-                  Live rate unavailable. Fallback display only: ${FALLBACK_WTC_PRICE_USD.toFixed(6)} per WTC.
+                  Price is stale; WTC conversion is unavailable at ${wtcPrice.toFixed(6)} per WTC.
                 </p>
               )}
             </div>
