@@ -150,18 +150,20 @@ export default function MarketplacePage() {
     async function fetchPrice() {
       try {
         const apiKey = import.meta.env.VITE_CMC_API_KEY?.trim();
-        const baseUrl = apiKey
-          ? "https://pro-api.coinmarketcap.com"
-          : "https://pro-api.coinmarketcap.com/public-api";
+        if (!apiKey) {
+          throw new Error("VITE_CMC_API_KEY is required for live WTC pricing.");
+        }
         const params = new URLSearchParams({
           platform: "polygon",
           address: WTC_TOKEN_ADDRESS,
         });
-        const headers = { Accept: "application/json" };
-        if (apiKey) headers["X-CMC_PRO_API_KEY"] = apiKey;
+        const headers = {
+          Accept: "application/json",
+          "X-CMC_PRO_API_KEY": apiKey,
+        };
 
         const response = await fetch(
-          `${baseUrl}/v1/dex/token/price?${params.toString()}`,
+          `https://pro-api.coinmarketcap.com/v1/dex/token/price?${params.toString()}`,
           { headers }
         );
         if (!response.ok) {

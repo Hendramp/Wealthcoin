@@ -5,8 +5,6 @@ import {
   FALLBACK_DELIVERY_WINDOW_SECONDS,
   getDeliveryWindow,
   getFeeBps,
-  getFactoryContract,
-  getReadRunner,
 } from "../services/escrow";
 import { useAppKitAccount } from "@reown/appkit/react";
 
@@ -60,7 +58,6 @@ export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
   const [deliveryWindow, setDeliveryWindow] = useState(
     FALLBACK_DELIVERY_WINDOW_SECONDS
   );
-  const [contractTerms, setContractTerms] = useState(null);
   const [images, setImages] = useState([]); // preview images
   const [productFile, setProductFile] = useState(null); // the actual digital deliverable
 
@@ -97,32 +94,6 @@ export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
     return () => {
       active = false;
     };
-  }, []);
-
-  React.useEffect(() => {
-    let active = true;
-    async function fetchTerms() {
-      try {
-        const factory = getFactoryContract(getReadRunner());
-        const [defaultPaymentWindow, MIN_PAYMENT_WINDOW, MIN_DELIVERY_WINDOW, MAX_FEE_BPS] =
-          await Promise.all([
-            factory.defaultPaymentWindow(),
-            factory.MIN_PAYMENT_WINDOW(),
-            factory.MIN_DELIVERY_WINDOW(),
-            factory.MAX_FEE_BPS(),
-          ]);
-        if (active) setContractTerms({
-          defaultPaymentWindow: Number(defaultPaymentWindow),
-          MIN_PAYMENT_WINDOW: Number(MIN_PAYMENT_WINDOW),
-          MIN_DELIVERY_WINDOW: Number(MIN_DELIVERY_WINDOW),
-          MAX_FEE_BPS: Number(MAX_FEE_BPS),
-        });
-      } catch (error) {
-        console.error("Escrow terms read failed:", error);
-      }
-    }
-    fetchTerms();
-    return () => { active = false; };
   }, []);
 
   const priceUsdNum = Number(priceUsd);
@@ -627,18 +598,7 @@ export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
               </p>
             )}
             <p className="mt-2 text-xs text-white/40">
-              {contractTerms && (
-                <>
-                  Payment window: {contractTerms.defaultPaymentWindow}s (minimum {contractTerms.MIN_PAYMENT_WINDOW}s) ·{" "}
-                </>
-              )}
               Delivery window: {deliveryWindow}s
-              {contractTerms && (
-                <>
-                  {" "}(minimum {contractTerms.MIN_DELIVERY_WINDOW}s) · Maximum fee:{" "}
-                  {(contractTerms.MAX_FEE_BPS / 100).toFixed(2)}%
-                </>
-              )}
             </p>
           </div>
 
