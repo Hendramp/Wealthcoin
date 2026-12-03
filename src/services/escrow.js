@@ -5,6 +5,8 @@ import EscrowArtifact from "../abi/WealthCoinEscrow.json";
 export const WTC_ADDRESS = "0x394b57F4a40ff31530d66f904e1Db2C6516c018F";
 // Mirrors WealthCoinEscrowFactory.feeBps() on Polygon mainnet. Update if the contract's fee changes.
 export const FALLBACK_FEE_BPS = 500;
+// Must match the 14-day default delivery window in the factory constructor.
+export const FALLBACK_DELIVERY_WINDOW_SECONDS = 14 * 24 * 60 * 60;
 
 const ERC20_ABI = [
   "function approve(address spender,uint256 amount) returns (bool)",
@@ -14,6 +16,8 @@ const ERC20_ABI = [
 
 let feeBpsCache;
 let feeBpsCachedAt = 0;
+let deliveryWindowCache;
+let deliveryWindowCachedAt = 0;
 const FEE_BPS_CACHE_TTL_MS = 60_000;
 
 export function getFactoryAddress() {
@@ -25,13 +29,13 @@ export function getFactoryAddress() {
 }
 
 export function getReadProvider() {
-  if (typeof window !== "undefined" && window.ethereum) {
-    return new ethers.BrowserProvider(window.ethereum);
-  }
-
   const rpcUrl = import.meta.env.VITE_POLYGON_RPC_URL;
   if (rpcUrl) {
     return new ethers.JsonRpcProvider(rpcUrl);
+  }
+
+  if (typeof window !== "undefined" && window.ethereum) {
+    return new ethers.BrowserProvider(window.ethereum);
   }
 
   throw new Error(
@@ -62,7 +66,6 @@ export function getEscrowContract(address, signerOrProvider) {
 }
 
 export function decodeEscrowError(error) {
-  const code = error?.errorName || error?.reason || error?.shortMessage || error?.message || "";
   const customErrors = {
     FeeTooHigh: "The fee is above the maximum allowed.",
     InvalidWindow: "The delivery window is invalid.",
@@ -83,6 +86,12 @@ export function decodeEscrowError(error) {
     NotResolver: "Only the resolver can resolve a dispute.",
   };
 
+  const revertName = error?.revert?.name;
+  if (revertName && customErrors[revertName]) {
+    return customErrors[revertName];
+  }
+
+  const code = error?.errorName || error?.reason || error?.shortMessage || error?.message || "";
   for (const [name, message] of Object.entries(customErrors)) {
     if (code.includes(name)) return message;
   }
@@ -129,6 +138,34 @@ export async function getFeeBps(signerOrProvider) {
       throw new Error("Escrow fee is unavailable.");
     }
     return FALLBACK_FEE_BPS;
+  }
+}
+
+export async function getDeliveryWindow(signerOrProvider) {
+  if (
+    deliveryWindowCache !== undefined &&
+    Date.now() - deliveryWindowCachedAt < FEE_BPS_CACHE_TTL_MS
+  ) {
+    return deliveryWindowCache;
+  }
+  try {
+    const runner = signerOrProvider || getReadProvider();
+    const factory = getFactoryContract(runner);
+    const deliveryWindow = Number(await factory.defaultDeliveryWindow());
+    if (!Number.isFinite(deliveryWindow) || deliveryWindow <= 0) {
+      throw new Error("Factory returned an invalid delivery window.");
+    }
+    deliveryWindowCache = deliveryWindow;
+    deliveryWindowCachedAt = Date.now();
+    return deliveryWindow;
+  } catch (error) {
+    deliveryWindowCache = undefined;
+    deliveryWindowCachedAt = 0;
+    console.warn(
+      "Escrow delivery window read failed; using the fallback window.",
+      error
+    );
+    return FALLBACK_DELIVERY_WINDOW_SECONDS;
   }
 }
 

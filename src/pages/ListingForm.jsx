@@ -1,7 +1,13 @@
 import React, { useState } from "react";
 import { supabase } from "../lib/supabase";
 import { useAuth } from "../lib/auth";
-import { getFeeBps, getFactoryContract, getReadRunner } from "../services/escrow";
+import {
+  FALLBACK_DELIVERY_WINDOW_SECONDS,
+  getDeliveryWindow,
+  getFeeBps,
+  getFactoryContract,
+  getReadRunner,
+} from "../services/escrow";
 import { useAppKitAccount } from "@reown/appkit/react";
 
 const CATEGORIES = [
@@ -51,6 +57,9 @@ export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
   const [error, setError] = useState("");
   const [feeBps, setFeeBps] = useState(null);
   const [feeUnavailable, setFeeUnavailable] = useState(false);
+  const [deliveryWindow, setDeliveryWindow] = useState(
+    FALLBACK_DELIVERY_WINDOW_SECONDS
+  );
   const [contractTerms, setContractTerms] = useState(null);
   const [images, setImages] = useState([]); // preview images
   const [productFile, setProductFile] = useState(null); // the actual digital deliverable
@@ -80,27 +89,36 @@ export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
 
   React.useEffect(() => {
     let active = true;
+    async function fetchDeliveryWindow() {
+      const seconds = await getDeliveryWindow();
+      if (active) setDeliveryWindow(Number(seconds));
+    }
+    fetchDeliveryWindow();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
     async function fetchTerms() {
       try {
         const factory = getFactoryContract(getReadRunner());
-        const [defaultPaymentWindow, defaultDeliveryWindow, MIN_PAYMENT_WINDOW, MIN_DELIVERY_WINDOW, MAX_FEE_BPS] =
+        const [defaultPaymentWindow, MIN_PAYMENT_WINDOW, MIN_DELIVERY_WINDOW, MAX_FEE_BPS] =
           await Promise.all([
             factory.defaultPaymentWindow(),
-            factory.defaultDeliveryWindow(),
             factory.MIN_PAYMENT_WINDOW(),
             factory.MIN_DELIVERY_WINDOW(),
             factory.MAX_FEE_BPS(),
           ]);
         if (active) setContractTerms({
           defaultPaymentWindow: Number(defaultPaymentWindow),
-          defaultDeliveryWindow: Number(defaultDeliveryWindow),
           MIN_PAYMENT_WINDOW: Number(MIN_PAYMENT_WINDOW),
           MIN_DELIVERY_WINDOW: Number(MIN_DELIVERY_WINDOW),
           MAX_FEE_BPS: Number(MAX_FEE_BPS),
         });
       } catch (error) {
         console.error("Escrow terms read failed:", error);
-        if (active) setContractTerms({ unavailable: true });
       }
     }
     fetchTerms();
@@ -608,17 +626,20 @@ export default function ListingForm({ onListed, wtcPrice, wtcPriceStale }) {
                     : "Loading escrow fee…"}
               </p>
             )}
-            {contractTerms?.unavailable ? (
-              <p className="mt-2 text-xs text-red-400">Escrow window terms unavailable</p>
-            ) : contractTerms ? (
-              <p className="mt-2 text-xs text-white/40">
-                Payment window: {contractTerms.defaultPaymentWindow}s (minimum {contractTerms.MIN_PAYMENT_WINDOW}s) ·
-                Delivery window: {contractTerms.defaultDeliveryWindow}s (minimum {contractTerms.MIN_DELIVERY_WINDOW}s) ·
-                Maximum fee: {(contractTerms.MAX_FEE_BPS / 100).toFixed(2)}%
-              </p>
-            ) : (
-              <p className="mt-2 text-xs text-white/40">Loading escrow terms…</p>
-            )}
+            <p className="mt-2 text-xs text-white/40">
+              {contractTerms && (
+                <>
+                  Payment window: {contractTerms.defaultPaymentWindow}s (minimum {contractTerms.MIN_PAYMENT_WINDOW}s) ·{" "}
+                </>
+              )}
+              Delivery window: {deliveryWindow}s
+              {contractTerms && (
+                <>
+                  {" "}(minimum {contractTerms.MIN_DELIVERY_WINDOW}s) · Maximum fee:{" "}
+                  {(contractTerms.MAX_FEE_BPS / 100).toFixed(2)}%
+                </>
+              )}
+            </p>
           </div>
 
           <label className="flex items-start gap-3 text-sm text-white/70">
